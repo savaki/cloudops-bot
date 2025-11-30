@@ -1,5 +1,5 @@
 display_information:
-  name: CloudOps Bot
+  name: cloudops
   description: AI-powered AWS troubleshooting assistant that helps debug cloud infrastructure issues
   background_color: "#2c3e50"
   long_description: CloudOps Bot is an intelligent assistant that helps you troubleshoot AWS infrastructure issues directly from Slack. Ask questions about EC2 instances, RDS databases, CloudWatch logs, Lambda functions, and more. Powered by Claude AI with read-only AWS access for safe operations.
@@ -10,7 +10,7 @@ features:
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
   bot_user:
-    display_name: CloudOps Bot
+    display_name: cloudops
     always_online: true
 
 oauth_config:
@@ -20,16 +20,13 @@ oauth_config:
       - channels:history
       - channels:read
       - chat:write
+      - groups:history
+      - groups:read
+      - groups:write
       - im:history
       - users:read
 
 settings:
-  event_subscriptions:
-    # Request URL will be added after AWS deployment
-    # Format: https://your-api-gateway-url.execute-api.us-east-1.amazonaws.com/dev/slack/events
-    request_url: ""
-    bot_events:
-      - app_mention
   interactivity:
     is_enabled: false
   org_deploy_enabled: false

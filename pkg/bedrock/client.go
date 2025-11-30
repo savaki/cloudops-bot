@@ -11,8 +11,10 @@ import (
 )
 
 const (
-	// Default Bedrock model ID for Claude 3.5 Sonnet
+	// Default Bedrock model ID for Claude 3.5 Sonnet (main conversations)
 	DefaultModelID = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+	// Fast model for simple tasks like channel name generation
+	FastModelID = "anthropic.claude-3-5-haiku-20241022-v1:0"
 )
 
 // Client is a client for AWS Bedrock Runtime (Claude models)
@@ -99,6 +101,51 @@ func (c *Client) SendMessage(ctx context.Context, messages []models.Message, sys
 	// Extract text from response
 	if len(response.Content) == 0 {
 		return "", fmt.Errorf("empty response from Bedrock")
+	}
+
+	return response.Content[0].Text, nil
+}
+
+// GenerateChannelName generates a short, descriptive Slack channel name from a question
+func (c *Client) GenerateChannelName(ctx context.Context, question string) (string, error) {
+	prompt := `Generate a short Slack channel name (max 20 chars) for this AWS question.
+Rules:
+- Lowercase only, hyphens allowed, no spaces or special chars
+- Should describe the topic (e.g., "ec2-disk-full", "rds-latency", "lambda-timeout")
+- Just output the name, nothing else
+
+Question: ` + question
+
+	messages := []models.Message{{Role: "user", Content: prompt}}
+
+	req := BedrockRequest{
+		AnthropicVersion: "bedrock-2023-05-31",
+		MaxTokens:        50,
+		Messages:         messages,
+	}
+
+	body, err := json.Marshal(req)
+	if err != nil {
+		return "", fmt.Errorf("marshal request: %w", err)
+	}
+
+	output, err := c.client.InvokeModel(ctx, &bedrockruntime.InvokeModelInput{
+		ModelId:     aws.String(FastModelID), // Use fast model for channel names
+		ContentType: aws.String("application/json"),
+		Accept:      aws.String("application/json"),
+		Body:        body,
+	})
+	if err != nil {
+		return "", fmt.Errorf("invoke bedrock: %w", err)
+	}
+
+	var response BedrockResponse
+	if err := json.Unmarshal(output.Body, &response); err != nil {
+		return "", fmt.Errorf("unmarshal response: %w", err)
+	}
+
+	if len(response.Content) == 0 {
+		return "", fmt.Errorf("empty response")
 	}
 
 	return response.Content[0].Text, nil

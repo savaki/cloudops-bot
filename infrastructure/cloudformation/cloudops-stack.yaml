@@ -287,6 +287,11 @@ Resources:
                   - 'states:StartExecution'
                 Resource:
                   - !Ref ConversationStateMachine
+              - Effect: Allow
+                Action:
+                  - 'bedrock:InvokeModel'
+                Resource:
+                  - !Sub 'arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-*'
 
   ECSTaskExecutionRole:
     Type: AWS::IAM::Role
@@ -497,6 +502,9 @@ Resources:
         - FARGATE
       Cpu: '1024'
       Memory: '2048'
+      RuntimePlatform:
+        CpuArchitecture: ARM64
+        OperatingSystemFamily: LINUX
       ExecutionRoleArn: !GetAtt ECSTaskExecutionRole.Arn
       TaskRoleArn: !GetAtt ECSTaskRole.Arn
       ContainerDefinitions:
@@ -618,15 +626,10 @@ Resources:
 
   SlackHandlerFunction:
     Type: AWS::Lambda::Function
-    Metadata:
-      cfn-lint:
-        config:
-          ignore_checks:
-            - E3677  # Custom runtime for Go Lambda
     Properties:
       FunctionName: !Sub 'cloudops-slack-handler-${Env}'
-      Runtime: provided.al2
-      Handler: bootstrap
+      Runtime: python3.11
+      Handler: index.handler
       Architectures:
         - arm64
       Role: !GetAtt LambdaExecutionRole.Arn
@@ -637,10 +640,12 @@ Resources:
           CONVERSATIONS_TABLE: !Ref ConversationsTable
           CONVERSATION_HISTORY_TABLE: !Ref ConversationHistoryTable
           STEP_FUNCTION_ARN: !Ref ConversationStateMachine
+          # SLACK_BOT_TOKEN and SLACK_SIGNING_KEY set via deploy script (CFN doesn't support ssm-secure for Lambda)
       Code:
         ZipFile: |
-          # Placeholder - deploy with actual binary
-          echo "Deploy with: aws lambda update-function-code"
+          def handler(event, context):
+              # Stub - will be replaced with Go binary
+              return {"statusCode": 200, "body": "Deploy Go binary with update-function-code"}
       Tags:
         - Key: Name
           Value: !Sub 'cloudops-slack-handler-${Env}'

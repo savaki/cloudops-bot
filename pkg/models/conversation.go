@@ -9,24 +9,25 @@ import (
 
 // Conversation represents a user's troubleshooting session with the CloudOps bot
 type Conversation struct {
-	ConversationID string     `dynamodbav:"conversation_id"`
-	ChannelID      string     `dynamodbav:"channel_id"`
-	UserID         string     `dynamodbav:"user_id"`
-	Status         string     `dynamodbav:"status"` // pending, active, completed, failed, timeout
-	InitialCommand string     `dynamodbav:"initial_command"`
-	CreatedAt      time.Time  `dynamodbav:"created_at"`
-	LastHeartbeat  time.Time  `dynamodbav:"last_heartbeat"`
-	CompletedAt    *time.Time `dynamodbav:"completed_at,omitempty"`
-	TaskArn        string     `dynamodbav:"task_arn,omitempty"`
-	ExecutionArn   string     `dynamodbav:"execution_arn"`
-	Error          string     `dynamodbav:"error,omitempty"`
-	TTL            int64      `dynamodbav:"ttl"` // Unix timestamp (7 days)
+	ConversationID  string     `dynamodbav:"conversation_id"`
+	ChannelID       string     `dynamodbav:"channel_id"`        // The private channel created for this conversation
+	SourceChannelID string     `dynamodbav:"source_channel_id"` // The channel where @cloudops was mentioned
+	UserID          string     `dynamodbav:"user_id"`
+	Status          string     `dynamodbav:"status"` // pending, active, completed, failed, timeout
+	InitialCommand  string     `dynamodbav:"initial_command"`
+	CreatedAt       time.Time  `dynamodbav:"created_at"`
+	LastHeartbeat   time.Time  `dynamodbav:"last_heartbeat"`
+	CompletedAt     *time.Time `dynamodbav:"completed_at,omitempty"`
+	TaskArn         string     `dynamodbav:"task_arn,omitempty"`
+	ExecutionArn    string     `dynamodbav:"execution_arn"`
+	Error           string     `dynamodbav:"error,omitempty"`
+	TTL             int64      `dynamodbav:"ttl"` // Unix timestamp (7 days)
 }
 
 // Message represents a single message in the conversation history
 type Message struct {
-	Role    string // "user" or "assistant"
-	Content string
+	Role    string `json:"role"`    // "user" or "assistant"
+	Content string `json:"content"`
 }
 
 // StepFunctionInput is the input payload sent to Step Functions when starting a conversation
