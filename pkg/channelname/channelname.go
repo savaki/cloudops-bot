@@ -23,6 +23,9 @@ func New(aiClient AIClient) *Generator {
 	return &Generator{aiClient: aiClient}
 }
 
+// Prefix is the channel name prefix
+const Prefix = "cob"
+
 // Generate creates a descriptive channel name using AI with fallback
 func (g *Generator) Generate(ctx context.Context, question, conversationID string) string {
 	// Try AI-generated name
@@ -32,7 +35,7 @@ func (g *Generator) Generate(ctx context.Context, question, conversationID strin
 			log.Printf("AI channel name generation failed: %v, using fallback", err)
 		} else {
 			if sanitized := Sanitize(name); len(sanitized) >= 3 {
-				return fmt.Sprintf("cloudops-%s", sanitized)
+				return fmt.Sprintf("%s-%s", Prefix, sanitized)
 			}
 		}
 	}
@@ -68,7 +71,7 @@ func Sanitize(name string) string {
 // Fallback generates a fallback channel name from conversation ID
 func Fallback(conversationID string) string {
 	if len(conversationID) > 17 {
-		return strings.ToLower(fmt.Sprintf("cloudops-%s", conversationID[5:17]))
+		return strings.ToLower(fmt.Sprintf("%s-%s", Prefix, conversationID[5:17]))
 	}
-	return strings.ToLower(fmt.Sprintf("cloudops-%s", conversationID))
+	return strings.ToLower(fmt.Sprintf("%s-%s", Prefix, conversationID))
 }

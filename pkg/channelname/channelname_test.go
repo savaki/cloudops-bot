@@ -38,8 +38,8 @@ func TestFallback(t *testing.T) {
 		conversationID string
 		expected       string
 	}{
-		{"normal ID", "conv-01KBAZXGNWMB8P5ZF8VB6BPGQV", "cloudops-01kbazxgnwmb"},
-		{"short ID", "conv-123", "cloudops-conv-123"},
+		{"normal ID", "conv-01KBAZXGNWMB8P5ZF8VB6BPGQV", "cob-01kbazxgnwmb"},
+		{"short ID", "conv-123", "cob-conv-123"},
 	}
 
 	for _, tt := range tests {
@@ -75,25 +75,25 @@ func TestGenerate(t *testing.T) {
 			name:     "AI success",
 			aiClient: &mockAIClient{name: "ec2-disk-full", err: nil},
 			question: "why is my EC2 disk full?",
-			expected: "cloudops-ec2-disk-full",
+			expected: "cob-ec2-disk-full",
 		},
 		{
 			name:     "AI failure",
 			aiClient: &mockAIClient{name: "", err: errors.New("bedrock error")},
 			question: "why is my EC2 disk full?",
-			expected: "cloudops-01kbazxgnwmb",
+			expected: "cob-01kbazxgnwmb",
 		},
 		{
 			name:     "AI returns invalid name",
 			aiClient: &mockAIClient{name: "@#", err: nil},
 			question: "test",
-			expected: "cloudops-01kbazxgnwmb",
+			expected: "cob-01kbazxgnwmb",
 		},
 		{
 			name:     "nil AI client",
 			aiClient: nil,
 			question: "test",
-			expected: "cloudops-01kbazxgnwmb",
+			expected: "cob-01kbazxgnwmb",
 		},
 	}
 
