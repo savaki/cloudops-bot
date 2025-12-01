@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: 'CloudOps Bot - Complete single-file CloudFormation template for Slack chatbot with Claude AI (Bedrock), Lambda, ECS Fargate, Step Functions, DynamoDB, and API Gateway'
+Description: 'CloudOps Bot - Complete single-file CloudFormation template for Slack chatbot with Claude AI (Anthropic API), Lambda, ECS Fargate, Step Functions, DynamoDB, API Gateway, and IoT Core MQTT'
 
 # =====================================================================================
 # CLOUDOPS BOT - COMPLETE INFRASTRUCTURE STACK
@@ -23,10 +23,9 @@ Description: 'CloudOps Bot - Complete single-file CloudFormation template for Sl
 #
 # DEPLOYMENT PREREQUISITES:
 #   - AWS CLI v2 configured with appropriate credentials
-#   - Slack secrets in SSM Parameter Store:
+#   - Secrets in SSM Parameter Store (SecureString):
 #       /cloudops/{ENV}/slack-bot-token
 #       /cloudops/{ENV}/slack-signing-key
-#   - Claude 3.5 Sonnet enabled in AWS Bedrock (us-east-1)
 #
 # DEPLOYMENT:
 #   ./deployments/deploy-stack.sh dev
@@ -158,6 +157,11 @@ Resources:
           ToPort: 443
           CidrIp: 0.0.0.0/0
           Description: Allow outbound HTTPS for AWS APIs and Slack
+        - IpProtocol: tcp
+          FromPort: 8883
+          ToPort: 8883
+          CidrIp: 0.0.0.0/0
+          Description: Allow outbound MQTT over TLS to IoT Core
       Tags:
         - Key: Name
           Value: !Sub 'cloudops-ecs-sg-${Env}'
@@ -237,6 +241,26 @@ Resources:
         - Key: Environment
           Value: !Ref Env
 
+  IoTSessionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'cloudops-iot-sessions-${Env}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: channel_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: channel_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      Tags:
+        - Key: Name
+          Value: !Sub 'cloudops-iot-sessions-${Env}'
+        - Key: Environment
+          Value: !Ref Env
+
   # ==================== IAM Roles ====================
 
   LambdaExecutionRole:
@@ -292,6 +316,22 @@ Resources:
                   - 'bedrock:InvokeModel'
                 Resource:
                   - !Sub 'arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-*'
+              # IoT Core - Publish messages to MQTT topics (including retained)
+              - Effect: Allow
+                Action:
+                  - 'iot:Publish'
+                  - 'iot:RetainPublish'
+                  - 'iot:DescribeEndpoint'
+                Resource: '*'
+              # IoT Sessions table - Check for active containers
+              - Effect: Allow
+                Action:
+                  - 'dynamodb:GetItem'
+                  - 'dynamodb:PutItem'
+                  - 'dynamodb:UpdateItem'
+                  - 'dynamodb:DeleteItem'
+                Resource:
+                  - !GetAtt IoTSessionsTable.Arn
 
   ECSTaskExecutionRole:
     Type: AWS::IAM::Role
@@ -335,6 +375,7 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # DynamoDB access for conversation state (specific tables only)
               - Effect: Allow
                 Action:
                   - 'dynamodb:GetItem'
@@ -346,6 +387,8 @@ Resources:
                   - !Sub '${ConversationsTable.Arn}/index/*'
                   - !GetAtt ConversationHistoryTable.Arn
                   - !Sub '${ConversationHistoryTable.Arn}/index/*'
+
+              # AWS Services - Metadata Read Only (Describe/List operations)
               - Effect: Allow
                 Action:
                   - 'ec2:Describe*'
@@ -382,12 +425,17 @@ Resources:
                   - 'cloudwatch:Get*'
                   - 'cloudwatch:List*'
                 Resource: '*'
+              # S3 - Metadata only (no GetObject)
               - Effect: Allow
                 Action:
                   - 's3:ListBucket'
-                  - 's3:GetObject'
-                  - 's3:GetBucketLocation'
                   - 's3:ListAllMyBuckets'
+                  - 's3:GetBucketLocation'
+                  - 's3:GetBucketPolicy'
+                  - 's3:GetBucketAcl'
+                  - 's3:GetBucketVersioning'
+                  - 's3:GetBucketTagging'
+                  - 's3:GetEncryptionConfiguration'
                 Resource: '*'
               - Effect: Allow
                 Action:
@@ -400,14 +448,108 @@ Resources:
                   - 'cloudformation:Get*'
                   - 'cloudformation:List*'
                 Resource: '*'
+              # Additional services
+              - Effect: Allow
+                Action:
+                  - 'dynamodb:Describe*'
+                  - 'dynamodb:List*'
+                  - 'elasticache:Describe*'
+                  - 'sns:Get*'
+                  - 'sns:List*'
+                  - 'sqs:Get*'
+                  - 'sqs:List*'
+                  - 'stepfunctions:Describe*'
+                  - 'stepfunctions:List*'
+                  - 'ce:GetCost*'
+                  - 'ce:Describe*'
+                  # Load Balancing
+                  - 'elasticloadbalancing:Describe*'
+                  # API Gateway
+                  - 'apigateway:GET'
+                  # Route53
+                  - 'route53:Get*'
+                  - 'route53:List*'
+                  # ACM (Certificates)
+                  - 'acm:Describe*'
+                  - 'acm:List*'
+                  - 'acm:GetCertificate'
+                  # ECR (Container Registry)
+                  - 'ecr:Describe*'
+                  - 'ecr:List*'
+                  - 'ecr:GetRepositoryPolicy'
+                  - 'ecr:GetLifecyclePolicy'
+                  # Auto Scaling
+                  - 'autoscaling:Describe*'
+                  # EventBridge
+                  - 'events:Describe*'
+                  - 'events:List*'
+                  # SSM (Systems Manager - metadata only)
+                  - 'ssm:Describe*'
+                  - 'ssm:List*'
+                  - 'ssm:GetParametersByPath'
+                  # Kinesis
+                  - 'kinesis:Describe*'
+                  - 'kinesis:List*'
+                  # CodePipeline
+                  - 'codepipeline:Get*'
+                  - 'codepipeline:List*'
+                  # EKS
+                  - 'eks:Describe*'
+                  - 'eks:List*'
+                Resource: '*'
 
-              # Bedrock - Invoke Claude models
+              # Bedrock - Invoke Claude models (including cross-region inference)
               - Effect: Allow
                 Action:
                   - 'bedrock:InvokeModel'
                   - 'bedrock:InvokeModelWithResponseStream'
                 Resource:
                   - !Sub 'arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-*'
+                  - !Sub 'arn:aws:bedrock:us-*::foundation-model/anthropic.claude-*'
+                  - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.anthropic.*'
+
+              # IoT Core - Connect, subscribe, receive, and publish to MQTT topics
+              - Effect: Allow
+                Action:
+                  - 'iot:Connect'
+                  - 'iot:Subscribe'
+                  - 'iot:Receive'
+                  - 'iot:Publish'
+                  - 'iot:DescribeEndpoint'
+                Resource: '*'
+
+              # IoT Sessions table - Register/update session
+              - Effect: Allow
+                Action:
+                  - 'dynamodb:GetItem'
+                  - 'dynamodb:PutItem'
+                  - 'dynamodb:UpdateItem'
+                  - 'dynamodb:DeleteItem'
+                Resource:
+                  - !GetAtt IoTSessionsTable.Arn
+
+              # EXPLICIT DENY - Block DynamoDB data reads on non-approved tables
+              - Effect: Deny
+                Action:
+                  - 'dynamodb:GetItem'
+                  - 'dynamodb:Query'
+                  - 'dynamodb:Scan'
+                  - 'dynamodb:BatchGetItem'
+                NotResource:
+                  - !GetAtt ConversationsTable.Arn
+                  - !Sub '${ConversationsTable.Arn}/index/*'
+                  - !GetAtt ConversationHistoryTable.Arn
+                  - !Sub '${ConversationHistoryTable.Arn}/index/*'
+                  - !GetAtt IoTSessionsTable.Arn
+                  - !Sub '${IoTSessionsTable.Arn}/index/*'
+
+              # EXPLICIT DENY - Block S3 object reads and secrets access
+              - Effect: Deny
+                Action:
+                  - 's3:GetObject'
+                  - 's3:GetObjectVersion'
+                  - 'secretsmanager:GetSecretValue'
+                Resource: '*'
 
   StepFunctionsExecutionRole:
     Type: AWS::IAM::Role
@@ -520,19 +662,28 @@ Resources:
           Environment:
             - Name: AWS_REGION
               Value: !Ref AWS::Region
+            - Name: ENVIRONMENT
+              Value: !Ref Env
             - Name: CONVERSATIONS_TABLE
               Value: !Ref ConversationsTable
             - Name: CONVERSATION_HISTORY_TABLE
               Value: !Ref ConversationHistoryTable
-            - Name: INACTIVITY_TIMEOUT_MINUTES
-              Value: '30'
+            - Name: IOT_SESSIONS_TABLE
+              Value: !Ref IoTSessionsTable
+            # Claude Agent SDK configuration - use Bedrock
+            - Name: CLAUDE_CODE_USE_BEDROCK
+              Value: '1'
+            # Cross-region inference for latest Claude models
             - Name: BEDROCK_MODEL_ID
-              Value: 'anthropic.claude-3-5-sonnet-20241022-v2:0'
+              Value: 'us.anthropic.claude-sonnet-4-20250514-v1:0'
+            # Timeout configuration
+            - Name: WARN_AFTER_MINUTES
+              Value: '25'
+            - Name: SHUTDOWN_AFTER_WARNING_MINUTES
+              Value: '5'
           Secrets:
             - Name: SLACK_BOT_TOKEN
               ValueFrom: !Sub '/cloudops/${Env}/slack-bot-token'
-            - Name: SLACK_SIGNING_KEY
-              ValueFrom: !Sub '/cloudops/${Env}/slack-signing-key'
 
   # ==================== Step Functions ====================
 
@@ -628,8 +779,8 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub 'cloudops-slack-handler-${Env}'
-      Runtime: python3.11
-      Handler: index.handler
+      Runtime: provided.al2023
+      Handler: bootstrap
       Architectures:
         - arm64
       Role: !GetAtt LambdaExecutionRole.Arn
@@ -639,7 +790,9 @@ Resources:
         Variables:
           CONVERSATIONS_TABLE: !Ref ConversationsTable
           CONVERSATION_HISTORY_TABLE: !Ref ConversationHistoryTable
+          IOT_SESSIONS_TABLE: !Ref IoTSessionsTable
           STEP_FUNCTION_ARN: !Ref ConversationStateMachine
+          ENVIRONMENT: !Ref Env
           # SLACK_BOT_TOKEN and SLACK_SIGNING_KEY set via deploy script (CFN doesn't support ssm-secure for Lambda)
       Code:
         ZipFile: |
@@ -749,6 +902,10 @@ Outputs:
   ConversationHistoryTableName:
     Description: Name of the conversation history table
     Value: !Ref ConversationHistoryTable
+
+  IoTSessionsTableName:
+    Description: Name of the IoT sessions table
+    Value: !Ref IoTSessionsTable
 
   # IAM
   LambdaExecutionRoleArn:

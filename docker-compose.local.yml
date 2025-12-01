@@ -1,0 +1,47 @@
+version: '3.8'
+
+services:
+  agent:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile
+
+    # Load environment variables from .env.local file
+    env_file:
+      - .env.local
+
+    environment:
+      # Claude Agent SDK uses Anthropic API
+      # Set ANTHROPIC_API_KEY in .env.local or pass from environment
+      - ANTHROPIC_API_KEY
+
+      # AWS configuration for CLI commands and IoT Core MQTT
+      - AWS_REGION=${AWS_REGION:-us-west-2}
+
+      # Environment for MQTT topic prefix
+      - ENVIRONMENT=${ENVIRONMENT:-dev}
+
+      # Conversation ID for local testing
+      - CONVERSATION_ID=${CONVERSATION_ID:-local-test}
+
+      # Timeout configuration (can override in .env.local)
+      - WARN_AFTER_MINUTES=${WARN_AFTER_MINUTES:-25}
+      - SHUTDOWN_AFTER_WARNING_MINUTES=${SHUTDOWN_AFTER_WARNING_MINUTES:-5}
+
+      # AWS credentials from host environment (used if not in .env.local)
+      - AWS_ACCESS_KEY_ID
+      - AWS_SECRET_ACCESS_KEY
+      - AWS_SESSION_TOKEN
+
+    # Keep container running even if it exits
+    restart: "no"
+
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M

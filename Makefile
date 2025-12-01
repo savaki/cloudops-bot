@@ -22,6 +22,8 @@ help:
 	@echo "  make deps                 Download dependencies"
 	@echo ""
 	@echo "Local Testing:"
+	@echo "  make local-agent          Run TypeScript agent locally (requires Slack tokens)"
+	@echo "  make local-agent-stop     Stop local agent"
 	@echo "  make local-start          Start local DynamoDB"
 	@echo "  make local-setup          Setup local DynamoDB tables"
 	@echo "  make local-test           Run interactive agent testing"
@@ -114,6 +116,22 @@ local-docker:
 
 local-rebuild:
 	@./scripts/rebuild-and-test-docker.sh
+
+local-agent:
+	@echo "Starting local agent (TypeScript + MQTT)..."
+	@echo "Exporting AWS credentials from current session..."
+	@eval $$(aws configure export-credentials --format env) && \
+		docker-compose -f docker-compose.local.yml up --build
+
+local-agent-detached:
+	@echo "Starting local agent in background..."
+	@docker-compose -f docker-compose.local.yml up --build -d
+
+local-agent-logs:
+	@docker-compose -f docker-compose.local.yml logs -f
+
+local-agent-stop:
+	@docker-compose -f docker-compose.local.yml down
 
 local-stop:
 	@echo "Stopping local services..."

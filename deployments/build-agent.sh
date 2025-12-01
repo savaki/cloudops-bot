@@ -65,10 +65,10 @@ aws ecr get-login-password --region ${AWS_REGION} | \
   docker login --username AWS --password-stdin ${REPOSITORY_URI} > /dev/null 2>&1
 echo "✅ Authenticated with ECR"
 
-# Build Docker image
+# Build Docker image (TypeScript agent)
 echo ""
 echo "Building Docker image..."
-docker build -f deployments/Dockerfile.agent -t cloudops-agent:latest .
+docker build -t cloudops-agent:latest ./agent
 
 # Get git commit hash for tagging
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "local")

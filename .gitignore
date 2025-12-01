@@ -70,5 +70,10 @@ docker-compose.override.yml
 lambda-*.zip
 
 # Go binaries
-/agent
+/agent.bin
 /slack-handler
+
+# TypeScript agent
+agent/node_modules/
+agent/dist/
+agent/*.log

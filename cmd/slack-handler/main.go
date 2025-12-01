@@ -6,20 +6,56 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/google/uuid"
 	"github.com/savaki/cloudops-bot/pkg/bedrock"
 	"github.com/savaki/cloudops-bot/pkg/channelname"
 	appconfig "github.com/savaki/cloudops-bot/pkg/config"
 	"github.com/savaki/cloudops-bot/pkg/dynamodb"
 	"github.com/savaki/cloudops-bot/pkg/handler"
+	"github.com/savaki/cloudops-bot/pkg/iot"
 	"github.com/savaki/cloudops-bot/pkg/models"
 	slackclient "github.com/savaki/cloudops-bot/pkg/slack"
 	"github.com/savaki/cloudops-bot/pkg/stepfunctions"
 	"github.com/slack-go/slack"
 )
+
+// Cached clients for Lambda warm starts
+var (
+	awsCfgOnce sync.Once
+	awsCfg     aws.Config
+	awsCfgErr  error
+
+	iotClientOnce sync.Once
+	iotClient     *iot.Client
+	iotClientErr  error
+)
+
+// getAWSConfig returns a cached AWS config, initializing it on first call
+func getAWSConfig(ctx context.Context) (aws.Config, error) {
+	awsCfgOnce.Do(func() {
+		awsCfg, awsCfgErr = config.LoadDefaultConfig(ctx)
+	})
+	return awsCfg, awsCfgErr
+}
+
+// getIoTClient returns a cached IoT client, initializing it on first call
+func getIoTClient(ctx context.Context) (*iot.Client, error) {
+	cfg, err := getAWSConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	iotClientOnce.Do(func() {
+		iotClient, iotClientErr = iot.NewClient(ctx, cfg)
+	})
+	return iotClient, iotClientErr
+}
 
 // Handler is the Lambda handler for Slack events
 func Handler(ctx context.Context, request events.APIGatewayProxyRequest) (events.APIGatewayProxyResponse, error) {
@@ -82,26 +118,101 @@ func Handler(ctx context.Context, request events.APIGatewayProxyRequest) (events
 		return okResponse(map[string]bool{"ok": true}), nil
 	}
 
-	log.Printf("Ignoring event type: %s", slackEvent.Type)
+	// Handle message events (forward to existing conversation via MQTT)
+	if slackEvent.Type == "event_callback" && slackEvent.Event.Type == "message" {
+		if err := handleMessage(ctx, cfg, slackEvent.Event); err != nil {
+			log.Printf("Failed to handle message: %v", err)
+			// Don't return error - acknowledge to Slack anyway
+		}
+		return okResponse(map[string]bool{"ok": true}), nil
+	}
+
+	log.Printf("Ignoring event type: %s/%s", slackEvent.Type, slackEvent.Event.Type)
 	return okResponse(map[string]bool{"ok": true}), nil
+}
+
+// handleMessage forwards follow-up messages to existing conversations via MQTT
+func handleMessage(ctx context.Context, cfg *appconfig.Config, event models.SlackEventBody) error {
+	// Skip bot messages to avoid infinite loops
+	if event.BotID != "" {
+		return nil
+	}
+
+	// Skip messages with subtypes (message_changed, message_deleted, etc.)
+	if event.SubType != "" {
+		return nil
+	}
+
+	// Skip empty messages
+	if strings.TrimSpace(event.Text) == "" {
+		return nil
+	}
+
+	log.Printf("Handling message from user %s in channel %s", event.User, event.Channel)
+
+	// Get cached AWS config
+	awsConfig, err := getAWSConfig(ctx)
+	if err != nil {
+		return fmt.Errorf("load aws config: %w", err)
+	}
+
+	// Look up conversation by channel ID
+	ddbClient := dynamodb.NewClientWithConfig(awsConfig)
+	convRepo := dynamodb.NewConversationRepository(ddbClient, cfg.ConversationsTable)
+
+	conv, err := convRepo.GetByChannelID(ctx, event.Channel)
+	if err != nil {
+		return fmt.Errorf("get conversation: %w", err)
+	}
+
+	// Not a cloudops conversation channel - ignore
+	if conv == nil {
+		return nil
+	}
+
+	// Only forward messages for active conversations
+	if conv.Status != models.StatusActive && conv.Status != models.StatusPending {
+		log.Printf("Conversation %s is not active (status: %s), ignoring message", conv.ConversationID, conv.Status)
+		return nil
+	}
+
+	// Get cached IoT client
+	iotCli, err := getIoTClient(ctx)
+	if err != nil {
+		return fmt.Errorf("create IoT client: %w", err)
+	}
+
+	msg := &iot.Message{
+		MessageID: uuid.New().String(),
+		ChannelID: event.Channel,
+		UserID:    event.User,
+		Text:      event.Text,
+	}
+
+	if err := iotCli.PublishMessageNoRetain(ctx, cfg.Environment, event.Channel, msg); err != nil {
+		return fmt.Errorf("publish message to IoT: %w", err)
+	}
+
+	log.Printf("Published follow-up message to IoT topic: cloudops/%s/%s/inbox", cfg.Environment, event.Channel)
+	return nil
 }
 
 // handleAppMention spawns an ECS task to handle the conversation
 func handleAppMention(ctx context.Context, cfg *appconfig.Config, event models.SlackEventBody) error {
 	log.Printf("Handling app mention from user %s in channel %s", event.User, event.Channel)
 
-	// Initialize AWS SDK
-	awsCfg, err := config.LoadDefaultConfig(ctx)
+	// Get cached AWS config
+	awsConfig, err := getAWSConfig(ctx)
 	if err != nil {
 		return fmt.Errorf("load aws config: %w", err)
 	}
 
 	// Initialize clients
 	slackClient := slackclient.NewClient(cfg.SlackBotToken)
-	ddbClient := dynamodb.NewClientWithConfig(awsCfg)
+	ddbClient := dynamodb.NewClientWithConfig(awsConfig)
 	convRepo := dynamodb.NewConversationRepository(ddbClient, cfg.ConversationsTable)
-	sfClient := stepfunctions.NewClient(awsCfg)
-	bedrockClient := bedrock.NewClient(awsCfg)
+	sfClient := stepfunctions.NewClient(awsConfig)
+	bedrockClient := bedrock.NewClient(awsConfig)
 	channelGen := channelname.New(bedrockClient)
 
 	// Create new conversation (initially with the source channel)
@@ -160,6 +271,27 @@ func handleAppMention(ctx context.Context, cfg *appconfig.Config, event models.S
 	conversation.UpdateStatus(models.StatusPending)
 	if err := convRepo.Save(ctx, conversation); err != nil {
 		log.Printf("Warning: failed to update conversation with execution ARN: %v", err)
+	}
+
+	// Publish initial message to IoT Core MQTT
+	// The ECS container will subscribe to this topic and receive the message
+	iotCli, err := getIoTClient(ctx)
+	if err != nil {
+		log.Printf("Warning: failed to create IoT client: %v", err)
+		// Don't fail - the container can still work without the initial message
+	} else {
+		msg := &iot.Message{
+			MessageID: uuid.New().String(),
+			ChannelID: newChannelID,
+			UserID:    event.User,
+			Text:      event.Text,
+		}
+		if err := iotCli.PublishMessage(ctx, cfg.Environment, newChannelID, msg); err != nil {
+			log.Printf("Warning: failed to publish initial message to IoT: %v", err)
+			// Don't fail - the container can recover by reading conversation history
+		} else {
+			log.Printf("Published initial message to IoT topic: cloudops/%s/%s/inbox", cfg.Environment, newChannelID)
+		}
 	}
 
 	return nil
